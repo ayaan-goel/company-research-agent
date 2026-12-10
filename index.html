@@ -104,20 +104,15 @@ async function run(){
   if(!name){ out.innerHTML = '<p class="status">Please type a company name.</p>'; return; }
   out.innerHTML = '<p class="status">Researching &ldquo;'+esc(name)+'&rdquo;&hellip;</p>';
   try{
-    // 1) find the Wikipedia page
-    const sr = await j('https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=1&format=json&origin=*&srsearch='+encodeURIComponent(name));
-    const hit = sr.query.search[0];
-    if(!hit){ out.innerHTML = '<p class="status err">No match found. Try the full registered name.</p>'; return; }
-    const title = hit.title;
+    // 1) resolve to the best COMPANY match (skip people like "Nikola Tesla")
+    const resolved = await resolveCompany(name);
+    if(!resolved){ out.innerHTML = '<p class="status err">No match found. Try the full registered name.</p>'; return; }
+    const title = resolved.title;
+    const qid = resolved.qid;
 
     // 2) page summary (what it does + thumbnail + url)
     const sum = await j('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(title));
     const wikiUrl = sum.content_urls ? sum.content_urls.desktop.page : 'https://en.wikipedia.org/wiki/'+encodeURIComponent(title);
-
-    // 3) wikidata id for structured facts
-    const pp = await j('https://en.wikipedia.org/w/api.php?action=query&prop=pageprops&format=json&origin=*&titles='+encodeURIComponent(title));
-    const pages = pp.query.pages;
-    const qid = (Object.values(pages)[0].pageprops||{}).wikibase_item;
 
     let facts = {}, sources = [];
     if(qid){
@@ -230,6 +225,39 @@ function buildPoints(title, f){
 function copyBrief(title){
   const txt = document.querySelector('.wrap').innerText;
   navigator.clipboard.writeText(txt).then(()=>alert('Brief copied to clipboard.'),()=>alert('Copy failed.'));
+}
+
+// resolve a query to the best COMPANY page (skip people), using Wikidata "instance of"
+async function resolveCompany(name){
+  const sr = await j('https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=5&format=json&origin=*&srsearch='+encodeURIComponent(name));
+  const hits = (sr.query&&sr.query.search)||[];
+  if(!hits.length) return null;
+  const titles = hits.map(h=>h.title);
+  const pp = await j('https://en.wikipedia.org/w/api.php?action=query&prop=pageprops&format=json&origin=*&titles='+encodeURIComponent(titles.join('|')));
+  const titleToQid = {};
+  for(const pg of Object.values(pp.query.pages)){ if(pg.pageprops&&pg.pageprops.wikibase_item) titleToQid[pg.title]=pg.pageprops.wikibase_item; }
+  const qids = titles.map(t=>titleToQid[t]).filter(Boolean);
+  const instOf = {};
+  if(qids.length){
+    const ents = (await j('https://www.wikidata.org/w/api.php?action=wbgetentities&ids='+qids.join('|')+'&props=claims&format=json&origin=*')).entities;
+    for(const id in ents){
+      const c=(ents[id].claims&&ents[id].claims.P31)||[];
+      instOf[id]=c.map(s=>s.mainsnak&&s.mainsnak.datavalue&&s.mainsnak.datavalue.value.id).filter(Boolean);
+    }
+  }
+  const HUMAN='Q5';
+  const ORGISH=new Set(['Q4830453','Q891723','Q6881511','Q783794','Q18388277','Q43229','Q167037','Q161726','Q2221906','Q4197743']);
+  let best=null, firstNonHuman=null;
+  for(const t of titles){
+    const q=titleToQid[t]; if(!q) continue;
+    const types=instOf[q]||[];
+    if(types.includes(HUMAN)) continue;
+    if(firstNonHuman===null) firstNonHuman={title:t,qid:q};
+    if(types.some(x=>ORGISH.has(x))){ best={title:t,qid:q}; break; }
+  }
+  const pick = best||firstNonHuman;
+  if(pick) return pick;
+  return {title:titles[0], qid:titleToQid[titles[0]]||null};
 }
 
 // helpers
