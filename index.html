@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Company Research Agent</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --ink:#e8eaed; --muted:#9aa3b2; --accent:#3b82f6; --accent2:#22c55e;
+    --chip:#232834;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:linear-gradient(180deg,#0f1115,#0b0d11); color:var(--ink); line-height:1.5;
+  }
+  header{
+    padding:32px 20px 24px; text-align:center;
+    background:radial-gradient(1200px 300px at 50% -40%,rgba(59,130,246,.25),transparent);
+    border-bottom:1px solid var(--line);
+  }
+  header h1{margin:0 0 6px; font-size:26px; letter-spacing:-.4px}
+  header p{margin:0; color:var(--muted); font-size:14px}
+  .wrap{max-width:860px; margin:0 auto; padding:24px 20px 60px}
+  .search{display:flex; gap:10px; margin:-28px auto 0; max-width:620px; position:relative; z-index:2}
+  .search input{
+    flex:1; padding:14px 16px; border-radius:12px; border:1px solid var(--line);
+    background:var(--panel); color:var(--ink); font-size:15px; outline:none;
+  }
+  .search input:focus{border-color:var(--accent)}
+  .search button{
+    padding:14px 22px; border:0; border-radius:12px; cursor:pointer; font-size:15px; font-weight:600;
+    background:var(--accent); color:#fff;
+  }
+  .search button:hover{filter:brightness(1.08)}
+  .hint{text-align:center; color:var(--muted); font-size:12.5px; margin:10px 0 0}
+  .status{text-align:center; color:var(--muted); margin:28px 0; font-size:14px}
+  .card{
+    background:var(--panel); border:1px solid var(--line); border-radius:16px;
+    padding:22px; margin:18px 0; box-shadow:0 8px 30px rgba(0,0,0,.25);
+  }
+  .company-head{display:flex; gap:18px; align-items:flex-start}
+  .company-head img{width:72px; height:72px; border-radius:12px; object-fit:cover; background:var(--panel2); border:1px solid var(--line)}
+  .company-head h2{margin:0 0 4px; font-size:22px}
+  .company-head .desc{color:var(--muted); font-size:13.5px}
+  h3{font-size:13px; text-transform:uppercase; letter-spacing:.6px; color:var(--accent); margin:0 0 12px}
+  .facts{display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px}
+  .fact{background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:12px 14px}
+  .fact .k{font-size:11px; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); margin-bottom:3px}
+  .fact .v{font-size:15px; font-weight:600}
+  .fact a{color:var(--ink); text-decoration:none; border-bottom:1px dotted var(--muted)}
+  p.extract{margin:0; font-size:14.5px; color:#d4d8df}
+  ul.points{margin:0; padding-left:18px}
+  ul.points li{margin:8px 0; font-size:14.5px}
+  .sources a{display:inline-block; margin:4px 10px 4px 0; color:var(--accent); font-size:13.5px; text-decoration:none}
+  .sources a:hover{text-decoration:underline}
+  .toolbar{display:flex; gap:10px; justify-content:flex-end; margin-top:18px}
+  .toolbar button{
+    padding:10px 16px; border:1px solid var(--line); border-radius:10px; cursor:pointer;
+    background:var(--panel2); color:var(--ink); font-size:13.5px; font-weight:600;
+  }
+  .toolbar button:hover{border-color:var(--accent)}
+  .note{font-size:12px; color:var(--muted); margin-top:6px}
+  footer{text-align:center; color:var(--muted); font-size:12px; padding:20px}
+  .err{color:#f87171}
+  @media print{
+    body{background:#fff; color:#000}
+    header,.search,.hint,.toolbar,footer{display:none}
+    .card{box-shadow:none; border:1px solid #ccc; break-inside:avoid}
+    h3{color:#1d4ed8}
+    .fact,.company-head img{border-color:#ccc; background:#f6f7f9}
+    a{color:#1d4ed8}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Company Research Agent</h1>
+  <p>Type any company name — get a one-page brief with sources.</p>
+</header>
+
+<div class="wrap">
+  <div class="search">
+    <input id="q" placeholder="e.g. Infosys, Zomato, Tesla, FuelON Bharat" autofocus
+           onkeydown="if(event.key==='Enter')run()">
+    <button onclick="run()">Research</button>
+  </div>
+  <p class="hint">Uses free public data (Wikipedia + Wikidata). No sign-in or API key.</p>
+  <div id="out"></div>
+</div>
+
+<footer>Built as a practical task. Data from Wikipedia &amp; Wikidata (CC BY-SA).</footer>
+
+<script>
+const WD = {
+  P571:"Founded", P159:"Headquarters", P112:"Founder(s)", P169:"CEO",
+  P856:"Website", P1128:"Employees", P452:"Industry", P17:"Country"
+};
+
+async function run(){
+  const name = document.getElementById('q').value.trim();
+  const out = document.getElementById('out');
+  if(!name){ out.innerHTML = '<p class="status">Please type a company name.</p>'; return; }
+  out.innerHTML = '<p class="status">Researching &ldquo;'+esc(name)+'&rdquo;&hellip;</p>';
+  try{
+    // 1) find the Wikipedia page
+    const sr = await j('https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=1&format=json&origin=*&srsearch='+encodeURIComponent(name));
+    const hit = sr.query.search[0];
+    if(!hit){ out.innerHTML = '<p class="status err">No match found. Try the full registered name.</p>'; return; }
+    const title = hit.title;
+
+    // 2) page summary (what it does + thumbnail + url)
+    const sum = await j('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(title));
+    const wikiUrl = sum.content_urls ? sum.content_urls.desktop.page : 'https://en.wikipedia.org/wiki/'+encodeURIComponent(title);
+
+    // 3) wikidata id for structured facts
+    const pp = await j('https://en.wikipedia.org/w/api.php?action=query&prop=pageprops&format=json&origin=*&titles='+encodeURIComponent(title));
+    const pages = pp.query.pages;
+    const qid = (Object.values(pages)[0].pageprops||{}).wikibase_item;
+
+    let facts = {}, sources = [];
+    if(qid){
+      const ent = (await j('https://www.wikidata.org/w/api.php?action=wbgetentities&ids='+qid+'&props=claims&format=json&origin=*')).entities[qid];
+      const claims = ent.claims||{};
+      const refIds = new Set();
+      const raw = {};
+      for(const prop in WD){
+        const c = claims[prop]; if(!c) continue;
+        const vals = [];
+        for(const st of c.slice(0,3)){
+          const dv = st.mainsnak && st.mainsnak.datavalue; if(!dv) continue;
+          if(dv.type==='wikibase-entityid'){ vals.push({id:dv.value.id}); refIds.add(dv.value.id); }
+          else if(dv.type==='time'){ vals.push({text:(dv.value.time||'').slice(1,5)}); }
+          else if(dv.type==='quantity'){ vals.push({text:(+dv.value.amount).toLocaleString()}); }
+          else if(dv.type==='string'){ vals.push({text:dv.value}); }
+        }
+        raw[prop]=vals;
+      }
+      // resolve referenced entity labels in one call
+      let labels={};
+      if(refIds.size){
+        const le = (await j('https://www.wikidata.org/w/api.php?action=wbgetentities&ids='+[...refIds].join('|')+'&props=labels&languages=en&format=json&origin=*')).entities;
+        for(const id in le){ labels[id] = (le[id].labels&&le[id].labels.en)?le[id].labels.en.value:id; }
+      }
+      for(const prop in raw){
+        facts[prop] = raw[prop].map(v=> v.id ? (labels[v.id]||v.id) : v.text ).filter(Boolean).join(', ');
+      }
+      sources.push({t:'Wikidata (structured facts)', u:'https://www.wikidata.org/wiki/'+qid});
+    }
+    sources.push({t:'Wikipedia', u:wikiUrl});
+    sources.push({t:'Latest news (Google News)', u:'https://news.google.com/search?q='+encodeURIComponent(name)});
+    if(facts.P856) sources.push({t:'Official website', u:ensureUrl(facts.P856)});
+
+    out.innerHTML = render(title, sum, facts, sources, name);
+  }catch(e){
+    out.innerHTML = '<p class="status err">Something went wrong: '+esc(e.message)+'</p>';
+  }
+}
+
+function render(title, sum, f, sources, query){
+  const img = (sum.thumbnail&&sum.thumbnail.source) ? '<img src="'+sum.thumbnail.source+'" alt="">' : '';
+  const factBlocks = Object.keys(WD).filter(p=>f[p]).map(p=>{
+    let v = f[p];
+    if(p==='P856') v = '<a href="'+ensureUrl(v)+'" target="_blank" rel="noopener">'+esc(v)+'</a>';
+    else v = esc(v);
+    return '<div class="fact"><div class="k">'+WD[p]+'</div><div class="v">'+v+'</div></div>';
+  }).join('');
+
+  const points = buildPoints(title, f);
+  const srcHtml = sources.map(s=>'<a href="'+s.u+'" target="_blank" rel="noopener">'+esc(s.t)+' &#8599;</a>').join('');
+
+  return `
+  <div class="card">
+    <div class="company-head">
+      ${img}
+      <div>
+        <h2>${esc(title)}</h2>
+        <div class="desc">${esc(sum.description||'')}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>1 &middot; What the company does</h3>
+    <p class="extract">${esc(sum.extract||'No summary available.')}</p>
+  </div>
+
+  ${factBlocks ? `<div class="card">
+    <h3>Key facts &middot; size, locations, people</h3>
+    <div class="facts">${factBlocks}</div>
+    <p class="note">Structured facts from Wikidata. Verify against the official site before a meeting.</p>
+  </div>` : ''}
+
+  <div class="card">
+    <h3>2 &middot; Decision-makers &amp; contact</h3>
+    <div class="facts">
+      ${f.P169 ? '<div class="fact"><div class="k">CEO</div><div class="v">'+esc(f.P169)+'</div></div>':''}
+      ${f.P112 ? '<div class="fact"><div class="k">Founder(s)</div><div class="v">'+esc(f.P112)+'</div></div>':''}
+      ${f.P856 ? '<div class="fact"><div class="k">Website</div><div class="v"><a href="'+ensureUrl(f.P856)+'" target="_blank" rel="noopener">'+esc(f.P856)+'</a></div></div>':''}
+    </div>
+    <p class="note">${(f.P169||f.P112||f.P856)?'Direct emails/phones are not in public open data — find these on the official site or LinkedIn.':'Not found in open data. Check the official website &amp; LinkedIn for named contacts.'}</p>
+  </div>
+
+  <div class="card">
+    <h3>3 &middot; Talking points for a first meeting</h3>
+    <ul class="points">${points.map(p=>'<li>'+esc(p)+'</li>').join('')}</ul>
+  </div>
+
+  <div class="card">
+    <h3>4 &middot; Sources</h3>
+    <div class="sources">${srcHtml}</div>
+    <div class="toolbar">
+      <button onclick="window.print()">Export PDF</button>
+      <button onclick="copyBrief('${esc(title)}')">Copy brief</button>
+    </div>
+  </div>`;
+}
+
+function buildPoints(title, f){
+  const pts = [];
+  if(f.P452) pts.push('They operate in '+f.P452+' — open by asking how they see that space changing this year.');
+  if(f.P159) pts.push('Based in '+f.P159+' — reference the local market or regulatory context they work in.');
+  if(f.P571) pts.push('Founded in '+f.P571+' — acknowledge their track record and ask about their next growth phase.');
+  pts.push('Ask what their biggest operational bottleneck is right now, and connect it to what you offer.');
+  while(pts.length<3) pts.push('Ask about their current priorities and where they want to be in 12 months.');
+  return pts.slice(0,4);
+}
+
+function copyBrief(title){
+  const txt = document.querySelector('.wrap').innerText;
+  navigator.clipboard.writeText(txt).then(()=>alert('Brief copied to clipboard.'),()=>alert('Copy failed.'));
+}
+
+// helpers
+async function j(u){ const r = await fetch(u); if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function ensureUrl(u){ return /^https?:\/\//.test(u)?u:'https://'+u; }
+</script>
+</body>
+</html>
